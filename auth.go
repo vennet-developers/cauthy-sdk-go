@@ -88,6 +88,15 @@ type Options struct {
 	// to Cauthy with the system's proof. Default: the last address in
 	// X-Forwarded-For that is not the network's own.
 	ClientIP func(*http.Request) string
+	// Cloudflare says the application stands behind Cloudflare: when the last
+	// address in X-Forwarded-For is Cloudflare's, the person's is taken from
+	// CF-Connecting-IP. Ignored when ClientIP is given.
+	//
+	// Turn it on only when the application cannot be reached around Cloudflare (a
+	// Cloudflare Tunnel, or authenticated origin pulls with your own certificate).
+	// Cloudflare's addresses are shared by its customers: one of them can call your
+	// server's direct address from a Worker and write any visitor in that header.
+	Cloudflare bool
 	// HTTPClient reaches Cauthy. Default: a plain client.
 	HTTPClient *http.Client
 	Timeouts   Timeouts
@@ -281,6 +290,9 @@ func New(o Options) (*Auth, error) {
 	a.clientIP = o.ClientIP
 	if a.clientIP == nil {
 		a.clientIP = forwardedFor
+		if o.Cloudflare {
+			a.clientIP = visitorOf
+		}
 	}
 
 	so := system.Options{Issuer: a.issuer, ClientID: a.clientID, ClientSecret: a.clientSecret, System: a.system, HTTPClient: a.http, Timeout: sysTimeout, Now: a.now,

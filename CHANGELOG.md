@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`Options.Cloudflare`**, off by default: behind Cloudflare, the person's address is taken from `CF-Connecting-IP`, only when the last hop in `X-Forwarded-For` is one of Cloudflare's. Turn it on only when the application cannot be reached around Cloudflare. `ClientIP`, when given, still decides.
+
 ## v1.3.1 — nothing left of contract mode
 
 ### Removed
