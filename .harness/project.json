@@ -1,0 +1,15 @@
+{
+  "gate": "block",
+  "parts": {
+    "go": {
+      "run": "test -z \"$(gofmt -l .)\" && go vet ./... && go test ./...",
+      "paths": [
+        "*"
+      ]
+    }
+  },
+  "tools": [
+    "claude"
+  ],
+  "public": true
+}
