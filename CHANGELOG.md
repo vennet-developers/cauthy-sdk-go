@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.4.0 — the visitor's address behind Cloudflare
 
 ### Added
 
