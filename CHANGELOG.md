@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.0 — invitations the application sends itself
 
 ### Added
 
