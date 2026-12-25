@@ -32,18 +32,36 @@ func (a *Auth) signedIn(r *http.Request, tokens any, extra []string, more map[st
 	return ok(body, nil).with(a.write(r, s, readCookies(r))...).with(extra...)
 }
 
-// loggedIn is Cauthy's answer to a password: signed in, or the second step
-// next, its token sealed in the step cookie and never shown to the page.
+// loggedIn is Cauthy's answer to a password, a mailed link or its code:
+// signed in, or the second step next, its token sealed in the step cookie and
+// never shown to the page.
 func (a *Auth) loggedIn(r *http.Request, data any, remember bool) *reply {
 	if yes(at(data, "mfa_required")) {
-		cookie := a.stepCookieFor(r, step{Kind: "mfa", Token: str(at(data, "mfa_token")), ReturnTo: a.afterSignIn, Remember: remember}, stepSeconds)
-		body := map[string]any{"status": "mfa_required"}
-		if at(data, "mfa_method") == "email" {
-			body["method"] = "email"
-		}
-		return ok(body, nil).with(cookie)
+		return a.askSecondStep(r, data, step{ReturnTo: a.afterSignIn, Remember: remember})
 	}
 	return a.signedIn(r, data, nil, nil, nil)
+}
+
+// askSecondStep answers that the second step is next. s says where the
+// person goes after and whether they stay signed in; its cookie replaces the
+// one of the step before.
+func (a *Auth) askSecondStep(r *http.Request, data any, s step) *reply {
+	s.Kind, s.Token = "mfa", str(at(data, "mfa_token"))
+	body := map[string]any{"status": "mfa_required"}
+	if at(data, "mfa_method") == "email" {
+		body["method"] = "email"
+	}
+	return ok(body, nil).with(a.stepCookieFor(r, s, stepSeconds))
+}
+
+// secondStepDone: the second step passed, so the person is signed in and the
+// step is over.
+func (a *Auth) secondStepDone(r *http.Request, data any, s *step) *reply {
+	var more map[string]any
+	if s.TellReturnTo {
+		more = map[string]any{"returnTo": s.ReturnTo}
+	}
+	return a.signedIn(r, data, []string{a.clearStep(r)}, more, nil)
 }
 
 func (a *Auth) signOutRoute(r *http.Request, _ string) *reply {
@@ -108,7 +126,7 @@ func (a *Auth) secondStep(r *http.Request, _ string, b map[string]any) *reply {
 	if n.err != nil {
 		return problem(n.status, n.err.code, n.err.message, "code", nil, nil)
 	}
-	return a.signedIn(r, n.data, []string{a.clearStep(r)}, nil, nil)
+	return a.secondStepDone(r, n.data, s)
 }
 
 // push sends the second step to the phone (/push), then signs in once the
@@ -129,7 +147,7 @@ func (a *Auth) push(r *http.Request, route string, _ map[string]any) *reply {
 	if n.err != nil {
 		return problem(n.status, n.err.code, n.err.message, "", nil, nil)
 	}
-	return a.signedIn(r, n.data, []string{a.clearStep(r)}, nil, nil)
+	return a.secondStepDone(r, n.data, s)
 }
 
 // secondStepWays: which ways the account has, and a code sent to its phone

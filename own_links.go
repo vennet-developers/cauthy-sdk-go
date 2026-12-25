@@ -216,6 +216,9 @@ func (a *Auth) emailCode(r *http.Request, _ string, b map[string]any) *reply {
 	if n.err != nil {
 		return problem(n.status, n.err.code, n.err.message, "code", nil, nil)
 	}
+	if yes(at(n.data, "mfa_required")) {
+		return a.askSecondStep(r, n.data, step{ReturnTo: s.ReturnTo, Remember: s.Remember, TellReturnTo: true})
+	}
 	return a.signedIn(r, n.data, []string{a.clearStep(r)}, map[string]any{"returnTo": s.ReturnTo}, nil)
 }
 
@@ -223,9 +226,10 @@ func (a *Auth) magicLinkVerify(r *http.Request, _ string, b map[string]any) *rep
 	if !isToken(b["token"]) {
 		return badLink()
 	}
-	n := a.ask(r, http.MethodPost, "/v1/auth/magic-link/verify", map[string]any{"token": b["token"]}, askOpts{remember: wants(b["remember"])})
+	remember := wants(b["remember"])
+	n := a.ask(r, http.MethodPost, "/v1/auth/magic-link/verify", map[string]any{"token": b["token"]}, askOpts{remember: remember})
 	if n.err != nil {
 		return problem(n.status, n.err.code, n.err.message, "", nil, nil)
 	}
-	return a.signedIn(r, n.data, nil, nil, nil)
+	return a.loggedIn(r, n.data, remember)
 }

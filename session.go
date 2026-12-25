@@ -144,6 +144,9 @@ type step struct {
 	Provider string `json:"provider,omitempty"`
 	ReturnTo string `json:"returnTo"`
 	Remember bool   `json:"remember,omitempty"`
+	// TellReturnTo, on an "mfa" step after an emailed code: the answer that
+	// signs in says returnTo, as the code's own does.
+	TellReturnTo bool `json:"tellReturnTo,omitempty"`
 }
 
 const (

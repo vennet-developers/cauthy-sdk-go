@@ -1,6 +1,7 @@
 package cauthy
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/vennet-developers/cauthy-sdk-go/cauthytest"
@@ -61,6 +62,51 @@ func TestASignInLinkAndItsCode(t *testing.T) {
 	noPage, _ := ownAuth(t, nil)
 	if code, m := status(noPage, b, "POST", "/api/auth/sign-in/magic-link", map[string]any{"email": "member@example.com"}); code != 500 || errCode(m) != "not_configured" {
 		t.Fatalf("%d %v", code, m)
+	}
+}
+
+func TestASignInLinkAndItsCodeAskForTheSecondStep(t *testing.T) {
+	a, f := ownAuth(t, func(o *Options) { o.Pages.SignIn = "/sign-in" })
+	second := func(cauthytest.Call) cauthytest.Reply {
+		return cauthytest.Data(map[string]any{"mfa_required": true, "mfa_token": "mfa-secret", "mfa_method": "email"})
+	}
+	f.On("POST /v1/auth/magic-link/request", func(cauthytest.Call) cauthytest.Reply { return cauthytest.Reply{Status: 202} })
+	f.On("POST /v1/auth/magic-link/verify-code", second)
+	f.On("POST /v1/auth/magic-link/verify", second)
+	f.On("POST /v1/auth/mfa/challenge", func(c cauthytest.Call) cauthytest.Reply {
+		if c.JSON["mfa_token"] != "mfa-secret" || c.Header.Get("X-Cauthy-Remember") != "1" {
+			return cauthytest.Refuse(401, "invalid_mfa", "no")
+		}
+		return cauthytest.Data(f.Issue("u-member"))
+	})
+	// first asks for a link and proves it at path: the second step is next,
+	// in one cookie that takes the place of the code's.
+	first := func(returnTo, path string, form map[string]any) *cauthytest.Browser {
+		t.Helper()
+		b := cauthytest.NewBrowser("")
+		status(a, b, "POST", "/api/auth/sign-in/magic-link", map[string]any{"email": "member@example.com", "returnTo": returnTo, "remember": true})
+		res := b.Do(a, b.Request("POST", path, form))
+		m := cauthytest.JSON(res)
+		if res.StatusCode != 200 || m["status"] != "mfa_required" || m["method"] != "email" || m["next"] != "mfa" || strings.Contains(toJSON(m), "mfa-secret") {
+			t.Fatalf("%s: %d %v", path, res.StatusCode, m)
+		}
+		if set := res.Header.Values("Set-Cookie"); len(set) != 1 || !strings.HasPrefix(set[0], "cauthy_session_step=") {
+			t.Fatalf("%s: one step cookie and no session: %v", path, set)
+		}
+		return b
+	}
+	for returnTo, want := range map[string]string{"/invoices": "/invoices", "https://evil.example.com": "/"} {
+		for path, form := range map[string]map[string]any{"/api/auth/sign-in/mfa": {"code": "123456"}, "/api/auth/sign-in/mfa/push/finish": {}} {
+			b := first(returnTo, "/api/auth/sign-in/email-code", map[string]any{"code": "424242"})
+			if _, m := status(a, b, "POST", path, form); m["status"] != "signed_in" || m["returnTo"] != want || b.Jar["cauthy_session_step"] != "" {
+				t.Fatalf("%s after the code says where the person was going: %v %v", path, m, b.Jar)
+			}
+		}
+	}
+	// After the link, the page it opened knows where to go.
+	b := first("/invoices", "/api/auth/sign-in/magic-link/verify", map[string]any{"token": "link-1", "remember": true})
+	if _, m := status(a, b, "POST", "/api/auth/sign-in/mfa", map[string]any{"code": "123456"}); m["status"] != "signed_in" || m["returnTo"] != nil || b.Jar["cauthy_session_step"] != "" {
+		t.Fatalf("%v %v", m, b.Jar)
 	}
 }
 
