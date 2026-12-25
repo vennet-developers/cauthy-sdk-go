@@ -94,7 +94,11 @@ type Options struct {
 	// AcceptInviteURL is the application's own page for accepting an
 	// invitation, absolute; the invitations AddMember and Invite send open it.
 	AcceptInviteURL string
-	HTTPClient      *http.Client
+	// SignInClient, when set, answers the client people sign in with, which
+	// invitations name instead of ClientID: on CAUTHY_KEY the key may be
+	// another client's, which has none of the application's addresses.
+	SignInClient func(context.Context) (string, error)
+	HTTPClient   *http.Client
 	// Timeout bounds every call. Zero is DefaultTimeout.
 	Timeout time.Duration
 	Now     func() time.Time

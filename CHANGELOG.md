@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Invitations the application sends itself**: `NoEmail` on `system.NewMember` and on the new `system.Invitation` makes Cauthy mail nothing and answer the link as `Invitation` (`URL`, `ExpiresAt`), when an account was made. `System().InvitePerson` invites and answers the account with its link; `System().InvitationLink` issues a fresh one for somebody already invited, and the one before stops working. The link is the one Cauthy's email would have carried: the application's page (`Pages.AcceptInvite`, or `CAUTHY_ACCEPT_INVITE_URL`) with its token, single use, seven days. Neither printing nor logging an `InvitationLink` shows it. For an account that is more than an invitation of the system (in use, with a role in the workspace, or in another system) Cauthy answers `invitation_not_yours` (403).
+- `system.Options.SignInClient`: the client invitations name, when it is not the one the application signs in as.
+
+### Fixed
+
+- **Invitations open the application's page on a key held by a system client.** On `CAUTHY_KEY`, when the key's client is not the one people sign in with (`sign_in_client_id`), `System().AddMember` and `System().Invite` named the key's client, which has none of the application's addresses. They now name the sign-in client, as the screens do.
+
 ## v1.4.0 — the visitor's address behind Cloudflare
 
 ### Added

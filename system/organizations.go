@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -34,6 +35,64 @@ type Member struct {
 	Status  string `json:"status"`
 	Role    string `json:"role"`
 	Invited bool   `json:"invited,omitempty"`
+	// Invitation is the invitation's link, when NewMember.NoEmail was set
+	// and an account was made: the application sends it.
+	Invitation *InvitationLink `json:"invitation,omitempty"`
+}
+
+// InvitationLink is the link that makes an invited account the person's, as
+// Cauthy's email would have carried it: the application's page for accepting
+// invitations (Options.AcceptInviteURL) with its token, else Cauthy's own.
+// It works once, and only the latest one does: issuing or mailing another
+// spends it. It is a credential: keep it out of logs.
+type InvitationLink struct {
+	URL string `json:"url"`
+	// ExpiresAt is when it stops working, in UTC (RFC 3339).
+	ExpiresAt string `json:"expires_at"`
+}
+
+// String is the link's moment, never the link.
+func (l InvitationLink) String() string {
+	return "system.InvitationLink{ExpiresAt: " + l.ExpiresAt + "}"
+}
+
+// GoString is String.
+func (l InvitationLink) GoString() string { return l.String() }
+
+// LogValue is String: a structured log never carries the link, on its own or
+// inside a Member or an Invited.
+func (l InvitationLink) LogValue() slog.Value { return slog.StringValue(l.String()) }
+
+// LogValue is the member, without the invitation's link.
+func (m Member) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("user_id", m.UserID), slog.String("status", m.Status), slog.String("role", m.Role), slog.Bool("invited", m.Invited))
+}
+
+// LogValue is the account, without the invitation's link.
+func (i Invited) LogValue() slog.Value { return slog.GroupValue(slog.String("id", i.ID)) }
+
+// errNoLink: Cauthy answered no link where one was asked for.
+func errNoLink() error {
+	return &APIError{Status: 502, Code: "no_invitation_link", Message: "Cauthy answered no invitation link"}
+}
+
+// Invitation is a person to invite who has no account yet.
+type Invitation struct {
+	Email string
+	Name  string
+	// Locale is the language of the email and of the page (en, es).
+	Locale string
+	// NoEmail: Cauthy sends nothing and answers the link (Invited.Invitation)
+	// for the application to send.
+	NoEmail bool
+}
+
+// Invited is the account made for an invited person.
+type Invited struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	// Invitation is the link to send them, with Invitation.NoEmail.
+	Invitation *InvitationLink `json:"invitation,omitempty"`
 }
 
 // NewMember is who to add: an account by UserID, or anybody by Email
@@ -46,6 +105,11 @@ type NewMember struct {
 	Name          string
 	Locale        string
 	AllowExisting bool
+	// NoEmail: a person invited (new) gets no email from Cauthy; the link
+	// comes back as Member.Invitation, for the application to send. It is nil
+	// for a person who had an account; for one ListMembers marks
+	// Invited, InvitationLink issues it.
+	NoEmail bool
 }
 
 // Query narrows ListOrganizations.
@@ -96,11 +160,24 @@ type CheckResult struct {
 
 func esc(s string) string { return url.PathEscape(s) }
 
-func (c *Client) inviteHeaders() http.Header {
+// inviteClient is the client an invitation names: the one people sign in
+// with, whose registered addresses the application's page is checked against.
+func (c *Client) inviteClient(ctx context.Context) (string, error) {
+	if c.o.SignInClient == nil {
+		return c.o.ClientID, nil
+	}
+	id, err := c.o.SignInClient(ctx)
+	if err == nil && id == "" {
+		id = c.o.ClientID
+	}
+	return id, err
+}
+
+func (c *Client) inviteHeaders(client string) http.Header {
 	if !strings.HasPrefix(c.o.AcceptInviteURL, "https://") && !strings.HasPrefix(c.o.AcceptInviteURL, "http://") {
 		return http.Header{}
 	}
-	return http.Header{"X-Cauthy-Client-Id": {c.o.ClientID}, "X-Cauthy-Link-To": {c.o.AcceptInviteURL}}
+	return http.Header{"X-Cauthy-Client-Id": {client}, "X-Cauthy-Link-To": {c.o.AcceptInviteURL}}
 }
 
 // ListOrganizations lists the system's organizations and their total.
@@ -179,14 +256,21 @@ func (c *Client) ListMembers(ctx context.Context, organizationID string) ([]Memb
 
 // AddMember adds a person to an organization.
 func (c *Client) AddMember(ctx context.Context, organizationID string, m NewMember) (*Member, error) {
-	body := map[string]any{"role": m.Role, "client_id": c.o.ClientID, "only_new": !m.AllowExisting}
+	client, err := c.inviteClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{"role": m.Role, "client_id": client, "only_new": !m.AllowExisting}
 	for k, v := range map[string]string{"user_id": m.UserID, "email": m.Email, "name": m.Name, "locale": m.Locale} {
 		if v != "" {
 			body[k] = v
 		}
 	}
+	if m.NoEmail {
+		body["deliver"] = false
+	}
 	var out Member
-	err := c.changed(c.Request(ctx, http.MethodPost, "/v1/organizations/"+esc(organizationID)+"/members", body, &out, c.inviteHeaders()))
+	err = c.changed(c.Request(ctx, http.MethodPost, "/v1/organizations/"+esc(organizationID)+"/members", body, &out, c.inviteHeaders(client)))
 	return &out, err
 }
 
@@ -202,20 +286,68 @@ func (c *Client) RemoveMember(ctx context.Context, organizationID, userID string
 	return c.changed(c.Request(ctx, http.MethodDelete, "/v1/organizations/"+esc(organizationID)+"/members/"+esc(userID), nil, nil))
 }
 
-// Invite invites a person who has no account yet; it answers the account's id.
+// Invite invites a person who has no account yet; it answers the account's
+// id. InvitePerson does the same and can leave the email to the application.
 func (c *Client) Invite(ctx context.Context, email, name, locale string) (string, error) {
-	body := map[string]any{"email": email, "client_id": c.o.ClientID}
-	if name != "" {
-		body["name"] = name
+	p, err := c.InvitePerson(ctx, Invitation{Email: email, Name: name, Locale: locale})
+	if err != nil {
+		return "", err
 	}
+	return p.ID, nil
+}
+
+// InvitePerson invites a person who has no account yet; it answers the
+// account made for them and, with NoEmail, the link to send them. When the
+// account was made and the link was not, it answers the account and
+// no_invitation_link (502): ask for the link with InvitationLink.
+func (c *Client) InvitePerson(ctx context.Context, i Invitation) (*Invited, error) {
+	client, err := c.inviteClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{"email": i.Email, "client_id": client}
+	if i.Name != "" {
+		body["name"] = i.Name
+	}
+	if i.Locale != "" {
+		body["locale"] = i.Locale
+	}
+	if i.NoEmail {
+		body["deliver"] = false
+	}
+	var out Invited
+	if err := c.Request(ctx, http.MethodPost, "/v1/users", body, &out, c.inviteHeaders(client)); err != nil {
+		return nil, err
+	}
+	if i.NoEmail && out.Invitation == nil {
+		return &out, errNoLink()
+	}
+	return &out, nil
+}
+
+// InvitationLink issues a fresh link for an account that was invited and has
+// no password yet, mailed by nobody: the application sends it. The link
+// issued or mailed before stops working. An account that has a password is
+// refused with already_active (409), and one that is more than an invitation
+// of this system (in use, with a role in the workspace, in another system)
+// with invitation_not_yours (403): for those, Cauthy mails the person.
+func (c *Client) InvitationLink(ctx context.Context, userID, locale string) (*InvitationLink, error) {
+	client, err := c.inviteClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{"client_id": client, "deliver": false}
 	if locale != "" {
 		body["locale"] = locale
 	}
-	var u struct {
-		ID string `json:"id"`
+	var out Invited
+	if err := c.Request(ctx, http.MethodPost, "/v1/users/"+esc(userID)+"/invite", body, &out, c.inviteHeaders(client)); err != nil {
+		return nil, err
 	}
-	err := c.Request(ctx, http.MethodPost, "/v1/users", body, &u, c.inviteHeaders())
-	return u.ID, err
+	if out.Invitation == nil {
+		return nil, errNoLink()
+	}
+	return out.Invitation, nil
 }
 
 // Check asks whether a member of one of the system's organizations may do an

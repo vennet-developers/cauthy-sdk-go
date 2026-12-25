@@ -11,6 +11,7 @@ import (
 	"github.com/vennet-developers/cauthy-sdk-go/cauthykey"
 	"github.com/vennet-developers/cauthy-sdk-go/cauthytest"
 	"github.com/vennet-developers/cauthy-sdk-go/internal/jose"
+	"github.com/vennet-developers/cauthy-sdk-go/system"
 )
 
 // On CAUTHY_KEY people sign in through the client Cauthy names
@@ -172,5 +173,33 @@ func TestVerifierFromKeyAcceptsTheSignInClientsTokens(t *testing.T) {
 	id, err := v.VerifyAt(context.Background(), tok, now)
 	if err != nil || id.AuthorizedParty != signInClient {
 		t.Fatalf("%+v %v", id, err)
+	}
+}
+
+// An invitation opens the application's page, which Cauthy checks against the
+// addresses of the client it names: the sign-in client has them, the key's
+// own does not.
+func TestInvitationsNameTheSignInClient(t *testing.T) {
+	f, key := detached()
+	a, err := New(Options{Getenv: envOf(map[string]string{"CAUTHY_KEY": key}), HTTPClient: f.Client(), BaseURL: "https://app.test",
+		Pages: Pages{AcceptInvite: "/accept-invite"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fake has no such routes: what matters is what it was asked.
+	ctx := context.Background()
+	_, _ = a.System().AddMember(ctx, "o1", system.NewMember{Email: "ana@example.com", Role: "owner"})
+	_, _ = a.System().InvitePerson(ctx, system.Invitation{Email: "ana@example.com"})
+	_, _ = a.System().InvitationLink(ctx, "u1", "")
+	for _, path := range []string{"/v1/organizations/o1/members", "/v1/users", "/v1/users/u1/invite"} {
+		calls := callsOf(f, path, "")
+		if len(calls) != 1 {
+			t.Fatalf("%s: %d calls", path, len(calls))
+		}
+		c := calls[0]
+		if c.JSON["client_id"] != signInClient || c.Header.Get("X-Cauthy-Client-Id") != signInClient ||
+			c.Header.Get("X-Cauthy-Link-To") != "https://app.test/accept-invite" {
+			t.Errorf("%s: client_id %v, headers %v", path, c.JSON["client_id"], c.Header)
+		}
 	}
 }

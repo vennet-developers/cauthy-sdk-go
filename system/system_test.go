@@ -1,13 +1,16 @@
 package system
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,6 +34,9 @@ type cauthy struct {
 	reject   atomic.Bool // the next API call answers 401 once
 	slow     time.Duration
 }
+
+// testLink is an invitation as Cauthy answers it.
+const testLink = `{"url":"https://crm.example.com/accept-invite?token=t1","expires_at":"2027-01-01T00:00:00Z"}`
 
 func newCauthy(t *testing.T) *cauthy {
 	c := &cauthy{}
@@ -65,6 +71,12 @@ func newCauthy(t *testing.T) *cauthy {
 		switch {
 		case r.URL.Path == "/v1/organizations" && r.Method == "GET":
 			w.Write([]byte(`{"data":[{"id":"o1","system":"acme-crm","name":"Acme","kind":"customer","status":"active","metadata":{},"members":2}],"total_count":1}`))
+		case strings.Contains(string(body), `"deliver":false`) && r.URL.Path == "/v1/organizations/o1/members":
+			w.Write([]byte(`{"data":{"user_id":"u1","email":"ana@example.com","role":"owner","invited":true,"invitation":` + testLink + `}}`))
+		case strings.Contains(string(body), `"deliver":false`) && (r.URL.Path == "/v1/users" || r.URL.Path == "/v1/users/u9/invite"):
+			w.Write([]byte(`{"data":{"id":"u9","email":"bea@example.com","invitation":` + testLink + `}}`))
+		case r.URL.Path == "/v1/users":
+			w.Write([]byte(`{"data":{"id":"u9","email":"bea@example.com","invitation_sent":true}}`))
 		case r.URL.Path == "/v1/organizations/o1/members" && r.Method == "POST":
 			w.Write([]byte(`{"data":{"user_id":"u1","email":"ana@example.com","name":"Ana","status":"active","role":"owner","invited":true}}`))
 		case r.URL.Path == "/v1/organizations/o1" && r.Method == "DELETE":
@@ -188,4 +200,93 @@ func TestOrganizationsMembersCheckAndStatus(t *testing.T) {
 	if err != nil || !r.Allowed || r.Rule == nil || r.Rule.Role != "owner" {
 		t.Fatalf("%+v %v", r, err)
 	}
+}
+
+// last is the body and the headers of the last call to a path.
+func (c *cauthy) last(path string) (string, http.Header) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := len(c.requests) - 1; i >= 0; i-- {
+		if c.requests[i].URL.Path == path {
+			return c.bodies[i], c.requests[i].Header
+		}
+	}
+	return "", nil
+}
+
+func TestAnInvitationTheApplicationSends(t *testing.T) {
+	cy := newCauthy(t)
+	c, _ := New(Options{Issuer: cy.URL, ClientID: "acme-crm", ClientSecret: "s3cret", AcceptInviteURL: "https://crm.example.com/accept-invite"})
+	ctx := context.Background()
+	want := InvitationLink{URL: "https://crm.example.com/accept-invite?token=t1", ExpiresAt: "2027-01-01T00:00:00Z"}
+
+	m, err := c.AddMember(ctx, "o1", NewMember{Email: "ana@example.com", Role: "owner", NoEmail: true})
+	if err != nil || m.Invitation == nil || *m.Invitation != want {
+		t.Fatalf("%+v %v", m, err)
+	}
+	p, err := c.InvitePerson(ctx, Invitation{Email: "bea@example.com", Name: "Bea", Locale: "es", NoEmail: true})
+	if err != nil || p.ID != "u9" || p.Email != "bea@example.com" || p.Invitation == nil || *p.Invitation != want {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if body, _ := cy.last("/v1/users"); !strings.Contains(body, `"name":"Bea"`) || !strings.Contains(body, `"locale":"es"`) {
+		t.Fatal(body)
+	}
+	link, err := c.InvitationLink(ctx, "u9", "es")
+	if err != nil || *link != want {
+		t.Fatalf("%+v %v", link, err)
+	}
+	if _, h := cy.last("/v1/users/u9/invite"); h.Get("X-Cauthy-Link-To") != "https://crm.example.com/accept-invite" {
+		t.Fatalf("%v", h)
+	}
+	if s := fmt.Sprintf("%v %+v %#v", *link, link, *link); strings.Contains(s, "t1") {
+		t.Fatalf("printing a link shows its token: %s", s)
+	}
+}
+
+func TestNoLogCarriesAnInvitationLink(t *testing.T) {
+	l := &InvitationLink{URL: "https://crm.example.com/accept-invite?token=SECRET", ExpiresAt: "2027-01-01T00:00:00Z"}
+	var out bytes.Buffer
+	for _, h := range []slog.Handler{slog.NewJSONHandler(&out, nil), slog.NewTextHandler(&out, nil)} {
+		slog.New(h).Info("x", "a", l, "b", *l, "c", Member{UserID: "u1", Invitation: l}, "d", &Member{Invitation: l}, "e", Invited{ID: "u9", Invitation: l}, "f", &Invited{Invitation: l})
+	}
+	if s := out.String(); strings.Contains(s, "SECRET") || !strings.Contains(s, "u9") {
+		t.Fatal(s)
+	}
+}
+
+func TestCauthyEmailsAnInvitationUnlessToldNotTo(t *testing.T) {
+	cy := newCauthy(t)
+	c, _ := New(Options{Issuer: cy.URL, ClientID: "acme-crm", ClientSecret: "s3cret"})
+	ctx := context.Background()
+	if m, err := c.AddMember(ctx, "o1", NewMember{Email: "ana@example.com", Role: "owner"}); err != nil || m.Invitation != nil {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if id, err := c.Invite(ctx, "bea@example.com", "", ""); err != nil || id != "u9" {
+		t.Fatalf("%s %v", id, err)
+	}
+	for _, path := range []string{"/v1/organizations/o1/members", "/v1/users"} {
+		if body, _ := cy.last(path); body == "" || strings.Contains(body, "deliver") {
+			t.Fatalf("%s: %s", path, body)
+		}
+	}
+	// A Cauthy that answers no link is an error, not an empty address to send.
+	var api *APIError
+	cy.Config.Handler = noLink(cy.Config.Handler)
+	if p, err := c.InvitePerson(ctx, Invitation{Email: "nolink@example.com", NoEmail: true}); p == nil || p.ID != "u9" || !errors.As(err, &api) || api.Code != "no_invitation_link" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if l, err := c.InvitationLink(ctx, "u9", ""); l != nil || !errors.As(err, &api) || api.Code != "no_invitation_link" {
+		t.Fatalf("%+v %v", l, err)
+	}
+}
+
+// noLink answers an invitation as a Cauthy that does not know deliver.
+func noLink(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/invite") || r.URL.Path == "/v1/users" {
+			w.Write([]byte(`{"data":{"id":"u9","invitation_sent":true}}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

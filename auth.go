@@ -300,7 +300,7 @@ func New(o Options) (*Auth, error) {
 		// organizations read: a person added a moment ago sees it on the next page.
 		Changed: func() { a.forgetOrganizations("") }}
 	if a.signer != nil {
-		so.Signer, so.SystemOf = a.signer, a.systemName
+		so.Signer, so.SystemOf, so.SignInClient = a.signer, a.systemName, a.signInClientFor
 	} else {
 		so.Key = o.SystemKey
 		if so.Key == nil && getenv("CAUTHY_SYSTEM_KEY") != "" {
