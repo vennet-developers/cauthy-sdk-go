@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5.1 — the second step after a mailed link
+
+### Security
+
+- **A person with a second step is asked for it after a mailed link or its code too.** Cauthy now answers `mfa_required` there, as it does to a password; earlier versions of this module answer `unavailable` (502) to it, and the person cannot get in by mail. Upgrade before Cauthy starts answering so. Screens made with `@cauthyhq/react` need 1.1.2.
+
 ## v1.5.0 — invitations the application sends itself
 
 ### Added
