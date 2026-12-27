@@ -35,6 +35,12 @@ type Member struct {
 	Status  string `json:"status"`
 	Role    string `json:"role"`
 	Invited bool   `json:"invited,omitempty"`
+	// SecondStep is whether the account has a second step of its own,
+	// confirmed: an authenticator app, a verified phone, or a phone that
+	// approves sign-ins. Only ListMembers answers it, and nil is not "no":
+	// Cauthy did not say. The system reads every organization of its own, so
+	// who may see it of somebody else is for the application to check.
+	SecondStep *bool `json:"second_step,omitempty"`
 	// Invitation is the invitation's link, when NewMember.NoEmail was set
 	// and an account was made: the application sends it.
 	Invitation *InvitationLink `json:"invitation,omitempty"`

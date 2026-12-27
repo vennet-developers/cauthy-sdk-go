@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.6.0 — who has a second step
+
+### Added
+
+- **`SecondStep` on `system.Member`**: whether the person has a second step of their own, confirmed (an authenticator app, a verified phone, or a phone that approves sign-ins), as `System().ListMembers` answers it. It is a pointer: nil means Cauthy did not say, which is not `false`. A passkey does not count, nor the code by email a workspace asks of everybody.
+
 ## v1.5.1 — the second step after a mailed link
 
 ### Security
