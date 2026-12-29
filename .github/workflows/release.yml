@@ -1,14 +1,17 @@
 name: release
 # Go modules are published by their tags: the module proxy serves a version
-# once the tag is pushed. This workflow refuses a tag whose commit does not
-# pass everything CI runs, so a broken tag is seen before anyone imports it.
+# once the tag is pushed. There is nothing to publish here, and nothing is
+# tested unless the repository's variable CI_CHECKS is `on` or it is started by
+# hand: scripts/check-all.sh runs all of this before main. Tag a commit of main.
 on:
+  workflow_dispatch:
   push:
     tags: ['v*', 'gin/v*', 'echo/v*', 'fiber/v*']
 permissions:
   contents: read
 jobs:
   verify:
+    if: vars.CI_CHECKS == 'on' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -23,7 +26,7 @@ jobs:
           go-version: '1.27'
           cache: false
       - name: an adapter's tag requires a released core, without replace
-        if: ${{ !startsWith(github.ref_name, 'v') }}
+        if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'v')
         run: |
           dir=${GITHUB_REF_NAME%%/*}
           ! grep -q '^replace' "$dir/go.mod"

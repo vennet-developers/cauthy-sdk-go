@@ -37,5 +37,9 @@ if [ -f go.sum ] || grep -q '^require' go.mod; then
   echo "the core module has a dependency" >&2
   exit 1
 fi
+if grep -n '^replace' gin/go.mod echo/go.mod fiber/go.mod; then
+  echo "an adapter is released against a released core, without replace" >&2
+  exit 1
+fi
 make spec key-reference vectors
 REPORT="$tmp/conformance.json" make conformance
