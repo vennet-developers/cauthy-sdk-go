@@ -10,7 +10,7 @@ go get github.com/vennet-developers/cauthy-sdk-go
 
 It meets [cauthy-sdk-spec](https://github.com/vennet-developers/cauthy-sdk-spec):
 every token vector, every `CAUTHY_KEY` vector, and `cauthy-conformance --level switches
---key-env` against the Acme CRM example on `CAUTHY_KEY`, in CI on every commit.
+--key-env` against the Acme CRM example on `CAUTHY_KEY`, before every push (`scripts/check-all.sh`).
 
 Locally, the dashboard switches too (the in-memory Cauthy serves its admin API):
 

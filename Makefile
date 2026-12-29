@@ -1,6 +1,6 @@
-# Every check CI runs, runnable on a laptop. SPEC_DIR is a cauthy-sdk-spec
+# Every check of the newest Go, one by one; scripts/check-all.sh runs them all, with the older ones. SPEC_DIR is a cauthy-sdk-spec
 # checkout (default ../cauthy-sdk-spec) at the commit in internal/spec/testdata/SPEC_COMMIT
-# (CAUTHY_KEY, ahead of a tag; CI's pin moves to the next conformance tag).
+# (CAUTHY_KEY, ahead of a tag; ci.yml's pin moves to the next conformance tag).
 SPEC_DIR ?= ../cauthy-sdk-spec
 MODULES := . ./examples/acme-crm ./gin ./echo ./fiber
 STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2

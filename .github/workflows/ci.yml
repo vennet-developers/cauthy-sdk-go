@@ -1,5 +1,10 @@
 name: ci
+# Off unless the repository's variable CI_CHECKS is `on`: what is pushed was
+# checked on the machine that pushes it (scripts/check-all.sh). Off, the jobs
+# are skipped and no machine starts. By hand it runs either way:
+#   gh workflow run ci.yml
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -7,6 +12,7 @@ permissions:
   contents: read
 jobs:
   test:
+    if: vars.CI_CHECKS == 'on' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -49,6 +55,7 @@ jobs:
         run: test ! -f go.sum && ! grep -q '^require' go.mod
 
   spec:
+    if: vars.CI_CHECKS == 'on' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
